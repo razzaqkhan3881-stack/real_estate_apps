@@ -43,3 +43,30 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+# Flutter/Dart related
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+
+# Android related
+.gradle/
+local.properties
+*.kwks
+*.pub
+**/xcworkspace/
+
+# iOS related
+Ghost/.generated/
+
+# Sensitive/Large User Folders
+uploads/
+# assets/  <-- Normally you PUSH assets, but if you have a specific 
+#              subfolder of huge assets, add it like: assets/large_videos/
+
+# OS related
+.DS_Store
+Thumbs.db
