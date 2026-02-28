@@ -1,0 +1,29 @@
+name: real_estate_apps
+description: HomeHub - AI-Powered Real Estate App
+
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  supabase_flutter: ^2.3.0
+  image_picker: ^1.0.7
+  google_maps_flutter: ^2.5.3
+  dropdown_button2: ^2.3.9
+  cupertino_icons: ^1.0.6
+  path_provider: ^2.1.2
+  path: ^1.8.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/
