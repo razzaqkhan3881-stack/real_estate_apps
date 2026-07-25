@@ -1,11 +1,12 @@
 import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
+import 'package:provider/provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
+import 'package:real_estate_apps/core/providers/user_profile_provider.dart';
 import 'package:real_estate_apps/features/auth/data/models/user_model.dart';
 import 'package:real_estate_apps/features/auth/presentation/screens/login_screen.dart';
 import 'package:real_estate_apps/features/crm/presentation/widgets/buildheader.dart';
@@ -26,9 +27,11 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   final _supabase = Supabase.instance.client;
+
   User? currentUser;
   bool isLoading = true;
   bool _isUploading = false;
+  bool _isSavingPreference = false;
 
   bool _pushNotifications = true;
   bool _emailUpdates = true;
@@ -49,28 +52,77 @@ class _ProfileScreenState extends State<ProfileScreen> {
           .maybeSingle();
 
       if (res != null && mounted) {
+        final data = Map<String, dynamic>.from(res);
         setState(() {
-          currentUser = User.fromMap(Map<String, dynamic>.from(res));
+          currentUser = User.fromMap(data);
           isLoading = false;
+          _pushNotifications = data['push_notifications'] as bool? ?? true;
+          _emailUpdates = data['email_updates'] as bool? ?? true;
+          _locationServices = data['location_services'] as bool? ?? false;
         });
+
+        if (mounted) {
+          context.read<UserProfileProvider>().fetchUser(widget.userId);
+        }
       }
     } catch (e) {
+      debugPrint('Error fetching user: $e');
       if (mounted) setState(() => isLoading = false);
     }
   }
 
-  Future<void> _updatePreference(String column, bool value) async {
-    if (currentUser == null) return;
+  Future<void> _updatePreference(String column, bool newValue, bool oldValue,
+      void Function(bool) setter) async {
+    setState(() {
+      setter(newValue);
+      _isSavingPreference = true;
+    });
+
     try {
       await _supabase
           .from('users')
-          .update({column: value}).eq('id', currentUser!.id);
-    } catch (e) {
+          .update({column: newValue}).eq('id', currentUser!.id);
+
       if (mounted) {
+        setState(() => _isSavingPreference = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to update $column: $e')),
+          SnackBar(
+            content: Text(_preferenceMessage(column, newValue)),
+            backgroundColor: Colors.green,
+            duration: const Duration(seconds: 2),
+          ),
         );
       }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          setter(oldValue);
+          _isSavingPreference = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to update preference: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  String _preferenceMessage(String column, bool value) {
+    switch (column) {
+      case 'push_notifications':
+        return value
+            ? 'Push notifications enabled'
+            : 'Push notifications disabled';
+      case 'email_updates':
+        return value ? 'Email updates enabled' : 'Email updates disabled';
+      case 'location_services':
+        return value
+            ? 'Location services enabled'
+            : 'Location services disabled';
+      default:
+        return 'Preference updated';
     }
   }
 
@@ -92,29 +144,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
       final bytes = await picked.readAsBytes();
 
       if (bytes.lengthInBytes > 5 * 1024 * 1024) {
-        throw Exception("Image must be less than 5MB");
+        throw Exception('Image must be less than 5MB');
       }
 
-      final ext = picked.name.split('.').last.toLowerCase();
-      final supabaseFileName = 'avatars/${currentUser!.id}.$ext';
+      const fixedExt = 'jpg';
+      final supabaseFileName = 'avatars/${currentUser!.id}.$fixedExt';
 
       await _supabase.storage.from('avatars').uploadBinary(
             supabaseFileName,
             bytes,
-            fileOptions: FileOptions(
-              contentType: 'image/$ext',
-              upsert: true,
-            ),
+            fileOptions:
+                const FileOptions(contentType: 'image/jpeg', upsert: true),
           );
 
-      final publicUrl = _supabase.storage
-          .from('avatars')
-          .getPublicUrl(supabaseFileName)
-          .toString();
+      final baseUrl =
+          _supabase.storage.from('avatars').getPublicUrl(supabaseFileName);
+
+      final freshUrl = '$baseUrl?t=${DateTime.now().millisecondsSinceEpoch}';
 
       await _supabase
           .from('users')
-          .update({'avatar_url': publicUrl}).eq('id', currentUser!.id);
+          .update({'avatar_url': baseUrl}).eq('id', currentUser!.id);
 
       if (!kIsWeb) {
         final docDir = await getApplicationDocumentsDirectory();
@@ -122,20 +172,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
         if (!await uploadsDir.exists()) {
           await uploadsDir.create(recursive: true);
         }
-
         final localFile =
-            File(p.join(uploadsDir.path, '${currentUser!.id}.$ext'));
+            File(p.join(uploadsDir.path, '${currentUser!.id}.$fixedExt'));
         await localFile.writeAsBytes(bytes);
-
         debugPrint('Saved local copy: ${localFile.path}');
-      } else {
-        debugPrint('Web: skipping local file save');
       }
 
       if (mounted) {
         setState(() {
-          currentUser = currentUser!.copyWith(avatarUrl: publicUrl);
+          currentUser = currentUser!.copyWith(avatarUrl: freshUrl);
         });
+
+        context.read<UserProfileProvider>().updateAvatarUrl(freshUrl);
+
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Profile photo updated!'),
@@ -144,6 +193,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         );
       }
     } catch (e) {
+      debugPrint('Avatar upload error: $e');
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Upload failed: $e')));
@@ -275,6 +325,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _logout() async {
     await _supabase.auth.signOut();
     if (!mounted) return;
+    context.read<UserProfileProvider>().clear();
     Navigator.pushAndRemoveUntil(
       context,
       MaterialPageRoute(builder: (_) => const LoginScreen()),
@@ -288,7 +339,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       context,
       MaterialPageRoute(builder: (_) => EditProfileScreen(user: currentUser!)),
     );
-    if (result == true) _fetchCurrentUser();
+    if (result == true) {
+      await _fetchCurrentUser();
+    }
   }
 
   @override
@@ -308,11 +361,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
             Stack(
               children: [
                 BuildHeader(
-                  name: currentUser!.fullName,
-                  profileImageUrl: currentUser!.avatarUrl.isNotEmpty
+                  userId: widget.userId,
+                  fallbackName: currentUser!.fullName,
+                  fallbackAvatarUrl: currentUser!.avatarUrl.isNotEmpty
                       ? currentUser!.avatarUrl
                       : null,
-                  onProfileUpdated: _fetchCurrentUser,
                   onTapAvatar: _pickAndUploadAvatar,
                 ),
                 if (_isUploading)
@@ -334,12 +387,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ),
               ],
             ),
-
             const SizedBox(height: 16),
-
-            const SectionTitle(title: 'Account Information'), 
+            const SectionTitle(title: 'Account Information'),
             InfoTile(
-              
               icon: Icons.person_outline,
               title: 'Full Name',
               subtitle: currentUser!.fullName,
@@ -363,48 +413,74 @@ class _ProfileScreenState extends State<ProfileScreen> {
               subtitle: currentUser!.role,
               onEdit: _goToEditProfile,
             ),
-
             const SizedBox(height: 16),
-            const SectionTitle(title: 'Preferences'), 
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Row(
+                children: [
+                  const Text(
+                    'Preferences',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      color: Colors.black54,
+                    ),
+                  ),
+                  if (_isSavingPreference) ...[
+                    const SizedBox(width: 10),
+                    const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.grey,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
             SwitchTile(
               icon: Icons.notifications_outlined,
               title: 'Push Notifications',
               value: _pushNotifications,
-              onChanged: (v) {
-                setState(() => _pushNotifications = v);
-                _updatePreference('push_notifications', v);
-              },
+              onChanged: (v) => _updatePreference(
+                'push_notifications',
+                v,
+                _pushNotifications,
+                (val) => _pushNotifications = val,
+              ),
             ),
             SwitchTile(
               icon: Icons.mail_outline,
               title: 'Email Updates',
               value: _emailUpdates,
-              onChanged: (v) {
-                setState(() => _emailUpdates = v);
-                _updatePreference('email_updates', v);
-              },
+              onChanged: (v) => _updatePreference(
+                'email_updates',
+                v,
+                _emailUpdates,
+                (val) => _emailUpdates = val,
+              ),
             ),
             SwitchTile(
               icon: Icons.location_on_outlined,
               title: 'Location Services',
               value: _locationServices,
-              onChanged: (v) {
-                setState(() => _locationServices = v);
-                _updatePreference('location_services', v);
-              },
+              onChanged: (v) => _updatePreference(
+                'location_services',
+                v,
+                _locationServices,
+                (val) => _locationServices = val,
+              ),
             ),
-
             const SizedBox(height: 16),
-
-            const SectionTitle(title: 'Account Actions'), 
+            const SectionTitle(title: 'Account Actions'),
             ActionTile(
-              
               icon: Icons.lock_outline,
               title: 'Change Password',
               onTap: _changePassword,
             ),
             ActionTile(
-            
               icon: Icons.help_outline,
               title: 'Help & Support',
               onTap: () => ScaffoldMessenger.of(context).showSnackBar(
@@ -412,14 +488,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
             ActionTile(
-              
               icon: Icons.delete_outline,
               title: 'Delete Account',
               color: Colors.red,
               onTap: _deleteAccount,
             ),
-            LogoutTile(onTap: _logout), 
-
+            LogoutTile(onTap: _logout),
             const SizedBox(height: 30),
           ],
         ),

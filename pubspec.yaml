@@ -17,11 +17,21 @@ dependencies:
   cupertino_icons: ^1.0.6
   path_provider: ^2.1.2
   path: ^1.8.3
+  url_launcher: ^6.3.2
+  provider: ^6.1.5+1
+  webview_flutter: ^4.13.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.0
+  flutter_launcher_icons: ^0.13.1
+
+# 👇 THIS MUST BE OUTSIDE flutter:
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon/AppIcon.png"
 
 flutter:
   uses-material-design: true

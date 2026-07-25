@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:dropdown_button2/dropdown_button2.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -40,7 +39,7 @@ class _AddListScreenState extends State<AddListScreen> {
     'Villa'
   ];
   String? selectedValue;
-  late RealtimeChannel _notificationsChannel; 
+  late RealtimeChannel _notificationsChannel;
   List<String> selectedAmenities = [];
   List<XFile> selectedImages = [];
   bool _isSaving = false;
@@ -49,37 +48,8 @@ class _AddListScreenState extends State<AddListScreen> {
   @override
   void initState() {
     super.initState();
-    final user = supabase.auth.currentUser;
-    if (user != null) {
-      // _subscribeToNotifications(user.id);
-    }
   }
 
-//  void _subscribeToNotifications(String currentUserId) {
-//   _notificationsChannel = supabase.channel('notifications_channel');
-
-//   _notificationsChannel.on(
-//     RealtimeListenTypes.postgresChanges,
-//     ChannelFilter(
-//       event: 'INSERT',
-//       schema: 'public',
-//       table: 'notifications',
-//       filter: 'user_id=eq.$currentUserId',
-//     ),
-//     (payload, [_]) {
-//       final newNotification = payload['new'];
-//       if (mounted && newNotification != null) {
-//         ScaffoldMessenger.of(context).showSnackBar(
-//           SnackBar(
-//             content: Text(newNotification['title'] ?? 'New notification'),
-//           ),
-//         );
-//       }
-//     },
-//   );
-
-//   _notificationsChannel.subscribe();
-// }
   @override
   void dispose() {
     titleController.dispose();
@@ -124,10 +94,10 @@ class _AddListScreenState extends State<AddListScreen> {
   }
 
   Future<String?> uploadImage(XFile image, String propertyId) async {
-    const bucket = 'avatars'; 
+    const bucket = 'avatars';
     final fileName =
         '${DateTime.now().millisecondsSinceEpoch}_${image.name.toLowerCase()}';
-    final path = '$propertyId/$fileName'; 
+    final path = '$propertyId/$fileName';
 
     try {
       if (kIsWeb) {
@@ -181,7 +151,7 @@ class _AddListScreenState extends State<AddListScreen> {
             'title': titleController.text.trim(),
             'description': descriptionController.text.trim(),
             'property_type': selectedValue,
-            'purpose': 'rent', 
+            'purpose': 'rent',
             'price': double.parse(priceController.text),
             'area_sqft': int.tryParse(areaController.text),
             'bedrooms': int.tryParse(bedroomsController.text),

@@ -14,8 +14,9 @@ class _SavedPropertiesScreenState extends State<SavedPropertiesScreen> {
   final _supabase = Supabase.instance.client;
   int selectedTab = 0;
   bool isLoading = true;
-  List<Map<String, dynamic>> savedProperties = [];
-  final tabs = ["All", "Apartments", "Houses"];
+  List<Map<String, dynamic>> savedFavorites = [];
+
+  final tabs = ['All', 'Apartments', 'Houses'];
 
   @override
   void initState() {
@@ -38,22 +39,26 @@ class _SavedPropertiesScreenState extends State<SavedPropertiesScreen> {
               'property_id, properties(*, property_images(image_url, is_primary))')
           .eq('user_id', userId);
 
-      setState(() {
-        savedProperties = List<Map<String, dynamic>>.from(
-          (res as List).map((e) => e['properties']).whereType<Map>(),
-        );
-        isLoading = false;
-      });
+      final list = (res as List?)
+              ?.map((e) => Map<String, dynamic>.from(e as Map))
+              .toList() ??
+          [];
+
+      if (mounted) {
+        setState(() {
+          savedFavorites = list;
+          isLoading = false;
+        });
+      }
     } catch (e) {
       debugPrint('Error loading saved properties: $e');
-      setState(() => isLoading = false);
+      if (mounted) setState(() => isLoading = false);
     }
   }
 
   Future<void> _removeFromFavorites(String propertyId) async {
     final userId = _supabase.auth.currentUser?.id;
     if (userId == null) return;
-
     try {
       await _supabase
           .from('favorites')
@@ -61,18 +66,40 @@ class _SavedPropertiesScreenState extends State<SavedPropertiesScreen> {
           .eq('user_id', userId)
           .eq('property_id', propertyId);
 
-      setState(() {
-        savedProperties.removeWhere((p) => p['id'] == propertyId);
-      });
+      if (mounted) {
+        setState(() {
+          savedFavorites.removeWhere((fav) => fav['property_id'] == propertyId);
+        });
+      }
     } catch (e) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Error removing: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Error removing: $e')));
+      }
+    }
+  }
+
+  Future<void> _clearAll() async {
+    final userId = _supabase.auth.currentUser?.id;
+    if (userId == null) return;
+    try {
+      await _supabase.from('favorites').delete().eq('user_id', userId);
+      if (mounted) setState(() => savedFavorites.clear());
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Error: $e')));
+      }
     }
   }
 
   String _getPrimaryImage(Map<String, dynamic> property) {
-    final images = property['property_images'] as List?;
-    if (images != null && images.isNotEmpty) {
+    final rawImages = property['property_images'];
+    final images = rawImages is List
+        ? rawImages.map((e) => Map<String, dynamic>.from(e as Map)).toList()
+        : <Map<String, dynamic>>[];
+
+    if (images.isNotEmpty) {
       final primary = images.firstWhere(
         (img) => img['is_primary'] == true,
         orElse: () => images.first,
@@ -82,12 +109,33 @@ class _SavedPropertiesScreenState extends State<SavedPropertiesScreen> {
     return 'https://images.unsplash.com/photo-1512917774080-9991f1c4c750?auto=format&fit=crop&w=800';
   }
 
-  List<Map<String, dynamic>> get _filteredProperties {
-    if (selectedTab == 0) return savedProperties;
+  List<Map<String, dynamic>> get _filtered {
+    if (selectedTab == 0) return savedFavorites;
     final typeMap = {1: 'Apartment', 2: 'House'};
-    return savedProperties
-        .where((p) => p['property_type'] == typeMap[selectedTab])
-        .toList();
+    return savedFavorites.where((fav) {
+      final prop = fav['properties'];
+      if (prop == null) return false;
+      return prop['property_type'] == typeMap[selectedTab];
+    }).toList();
+  }
+
+  void _openDetail(String propertyId) {
+    final uid = _supabase.auth.currentUser?.id;
+    if (uid == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please log in to view details')),
+      );
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PropertyDetailsScreen(
+          propertyId: propertyId,
+          userId: uid,
+        ),
+      ),
+    );
   }
 
   @override
@@ -97,20 +145,20 @@ class _SavedPropertiesScreenState extends State<SavedPropertiesScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text("Saved Properties",
-            style: TextStyle(color: Colors.black)),
+        title: const Text(
+          'Saved Properties',
+          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+        ),
         actions: [
-          TextButton(
-            onPressed: () async {
-              final userId = _supabase.auth.currentUser?.id;
-              if (userId == null) return;
-              await _supabase.from('favorites').delete().eq('user_id', userId);
-              setState(() => savedProperties.clear());
-            },
-            child: const Text("Clear All",
+          if (savedFavorites.isNotEmpty)
+            TextButton(
+              onPressed: _clearAll,
+              child: const Text(
+                'Clear All',
                 style: TextStyle(
-                    color: Color(0xff2D68FF), fontWeight: FontWeight.w600)),
-          ),
+                    color: Color(0xff2D68FF), fontWeight: FontWeight.w600),
+              ),
+            ),
         ],
       ),
       body: Column(
@@ -125,15 +173,23 @@ class _SavedPropertiesScreenState extends State<SavedPropertiesScreen> {
 
   Widget _buildBody() {
     if (isLoading) return const Center(child: CircularProgressIndicator());
-    if (_filteredProperties.isEmpty) {
-      return const Center(
+
+    if (_filtered.isEmpty) {
+      return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.favorite_border, size: 60, color: Colors.grey),
-            SizedBox(height: 12),
-            Text("No saved properties yet",
-                style: TextStyle(color: Colors.grey, fontSize: 16)),
+            Icon(Icons.favorite_border, size: 60, color: Colors.grey[300]),
+            const SizedBox(height: 12),
+            const Text(
+              'No saved properties yet',
+              style: TextStyle(color: Colors.grey, fontSize: 16),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Tap the heart on any property to save it',
+              style: TextStyle(color: Colors.grey, fontSize: 13),
+            ),
           ],
         ),
       );
@@ -143,48 +199,68 @@ class _SavedPropertiesScreenState extends State<SavedPropertiesScreen> {
       onRefresh: _loadSavedProperties,
       child: ListView.builder(
         padding: const EdgeInsets.only(bottom: 20),
-        itemCount: _filteredProperties.length,
+        itemCount: _filtered.length,
         itemBuilder: (context, index) {
-          final property = _filteredProperties[index];
-          final id = property['id'] as String;
+          final fav = _filtered[index];
 
-          return Stack(
-            children: [
-              GestureDetector(
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => PropertyDetailsScreen(
-                      propertyId: id,
-                      userId: _supabase.auth.currentUser?.id,
+          final propertyId = fav['property_id'] as String? ?? '';
+
+          final rawProp = fav['properties'];
+          if (rawProp == null) return const SizedBox.shrink();
+          final property = Map<String, dynamic>.from(rawProp as Map);
+
+          return Dismissible(
+            key: ValueKey(propertyId),
+            direction: DismissDirection.endToStart,
+            onDismissed: (_) => _removeFromFavorites(propertyId),
+            background: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              alignment: Alignment.centerRight,
+              padding: const EdgeInsets.only(right: 20),
+              decoration: BoxDecoration(
+                color: Colors.red,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.delete, color: Colors.white),
+                  SizedBox(height: 4),
+                  Text('Remove',
+                      style: TextStyle(color: Colors.white, fontSize: 11)),
+                ],
+              ),
+            ),
+            child: Stack(
+              children: [
+                GestureDetector(
+                  onTap: () => _openDetail(propertyId),
+                  child: PropertyCard(
+                    imgUrl: _getPrimaryImage(property),
+                    match: property['property_type'] ?? 'Property',
+                    title: property['title'] ?? '',
+                    price: '\$${property['price']}/mo',
+                    location: property['location'] ?? property['city'] ?? '',
+                    beds: '${property['bedrooms'] ?? 0}',
+                    baths: '${property['bathrooms'] ?? 0}',
+                    sqft: '${property['area_sqft'] ?? 0}',
+                  ),
+                ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: CircleAvatar(
+                    backgroundColor: Colors.white,
+                    radius: 18,
+                    child: IconButton(
+                      onPressed: () => _removeFromFavorites(propertyId),
+                      icon: const Icon(Icons.favorite,
+                          color: Colors.red, size: 18),
                     ),
                   ),
                 ),
-                child: PropertyCard(
-                  imgUrl: _getPrimaryImage(property),
-                  match: property['property_type'] ?? 'Property',
-                  title: property['title'] ?? '',
-                  price: '\$${property['price']}/mo',
-                  location: property['location'] ?? property['city'] ?? '',
-                  beds: '${property['bedrooms'] ?? 0}',
-                  baths: '${property['bathrooms'] ?? 0}',
-                  sqft: '${property['area_sqft'] ?? 0}',
-                ),
-              ),
-              Positioned(
-                top: 8,
-                right: 8,
-                child: CircleAvatar(
-                  backgroundColor: Colors.white,
-                  radius: 18,
-                  child: IconButton(
-                    onPressed: () => _removeFromFavorites(id),
-                    icon:
-                        const Icon(Icons.favorite, color: Colors.red, size: 18),
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           );
         },
       ),
@@ -197,6 +273,7 @@ class _SavedPropertiesScreenState extends State<SavedPropertiesScreen> {
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         scrollDirection: Axis.horizontal,
+        itemCount: tabs.length,
         itemBuilder: (context, index) {
           final selected = selectedTab == index;
           return GestureDetector(
@@ -220,7 +297,6 @@ class _SavedPropertiesScreenState extends State<SavedPropertiesScreen> {
           );
         },
         separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemCount: tabs.length,
       ),
     );
   }

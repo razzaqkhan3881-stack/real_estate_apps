@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:real_estate_apps/core/providers/user_profile_provider.dart';
 import 'package:real_estate_apps/features/crm/presentation/widgets/buildsection.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide User;
 import 'package:real_estate_apps/features/auth/data/models/user_model.dart';
@@ -26,12 +28,15 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
   User? currentUser;
   Map<String, dynamic>? agentData;
   List<Map<String, dynamic>> agentProperties = [];
-  List<Map<String, dynamic>> recentLeads = []; 
+  List<Map<String, dynamic>> recentLeads = [];
   bool isLoading = true;
+
+  late final UserProfileProvider _userProfileProvider;
 
   @override
   void initState() {
     super.initState();
+    _userProfileProvider = UserProfileProvider()..fetchUser(widget.userId);
     _fetchData();
   }
 
@@ -88,6 +93,11 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
     }
   }
 
+  Future<void> _onRefresh() async {
+    _userProfileProvider.refresh();
+    await _fetchData();
+  }
+
   List<Widget> get _screens => [
         _buildDashboardBody(),
         const LeadingListScreen(),
@@ -97,42 +107,43 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _screens[_currentIndex],
-      bottomNavigationBar: BuildBottomNavBar(
-        currentIndex: _currentIndex,
-        onTap: (index) => setState(() => _currentIndex = index),
-        icons: const [
-          Icons.dashboard_outlined,
-          Icons.people_outline,
-          Icons.article_outlined,
-          Icons.person_outline,
-        ],
-        labels: const ['Dashboard', 'Leads', 'Docs', 'Profile'],
+    return ChangeNotifierProvider.value(
+      value: _userProfileProvider,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : _screens[_currentIndex],
+        bottomNavigationBar: BuildBottomNavBar(
+          currentIndex: _currentIndex,
+          onTap: (index) => setState(() => _currentIndex = index),
+          icons: const [
+            Icons.dashboard_outlined,
+            Icons.people_outline,
+            Icons.article_outlined,
+            Icons.person_outline,
+          ],
+          labels: const ['Dashboard', 'Leads', 'Docs', 'Profile'],
+        ),
       ),
     );
   }
 
   Widget _buildDashboardBody() {
-    final totalListings = agentProperties.isEmpty ? 0 : agentProperties.length;
-    final activeListings = agentProperties.isEmpty
-        ? 0
-        : agentProperties.where((p) => p['is_active'] == true).length;
+    final totalListings = agentProperties.length;
+    final activeListings =
+        agentProperties.where((p) => p['is_active'] == true).length;
+
     return RefreshIndicator(
-      onRefresh: _fetchData,
+      onRefresh: _onRefresh,
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         child: Column(
           children: [
             BuildHeader(
-              name: currentUser?.fullName ?? 'Agent',
-              profileImageUrl: currentUser?.avatarUrl.isNotEmpty == true
-                  ? currentUser!.avatarUrl
-                  : null,
-              onProfileUpdated: _fetchData,
+              userId: widget.userId,
+              fallbackName: 'Agent',
+              onTapAvatar: () {},
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -140,7 +151,6 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const SizedBox(height: 24),
-
                   Row(
                     children: [
                       _statCard('Listings', '$totalListings', Colors.blue),
@@ -152,7 +162,6 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
                     ],
                   ),
                   const SizedBox(height: 28),
-
                   BuildSectionHeader(
                     title: 'Recent Leads',
                     action: 'Manage',
@@ -173,12 +182,11 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
                             );
                           }).toList(),
                         ),
-
                   const SizedBox(height: 28),
-
-                  const Text('Quick Actions',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const Text(
+                    'Quick Actions',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
                   const SizedBox(height: 16),
                   GridView.count(
                     shrinkWrap: true,
@@ -199,7 +207,7 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
                             MaterialPageRoute(
                                 builder: (_) => const AddListScreen()),
                           );
-                          _fetchData(); 
+                          _fetchData();
                         },
                       ),
                       BuildActionCard(
@@ -229,9 +237,7 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
                       ),
                     ],
                   ),
-
                   const SizedBox(height: 28),
-
                   const BuildSectionHeader(
                     title: 'My Listings',
                     action: 'View All',
@@ -244,7 +250,6 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
                               .map((prop) => _buildListingTile(prop))
                               .toList(),
                         ),
-
                   const SizedBox(height: 40),
                 ],
               ),
@@ -254,7 +259,6 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
       ),
     );
   }
-
 
   Widget _statCard(String label, String value, Color color) {
     return Expanded(
@@ -270,9 +274,11 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
           children: [
             Text(label, style: TextStyle(color: color, fontSize: 12)),
             const SizedBox(height: 4),
-            Text(value,
-                style: TextStyle(
-                    color: color, fontSize: 26, fontWeight: FontWeight.bold)),
+            Text(
+              value,
+              style: TextStyle(
+                  color: color, fontSize: 26, fontWeight: FontWeight.bold),
+            ),
           ],
         ),
       ),
@@ -321,11 +327,11 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
               color: labelBg,
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Text(label,
-                style: TextStyle(
-                    color: labelText,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold)),
+            child: Text(
+              label,
+              style: TextStyle(
+                  color: labelText, fontSize: 11, fontWeight: FontWeight.bold),
+            ),
           ),
         ],
       ),
@@ -358,11 +364,13 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: imgUrl.isNotEmpty
-                ? Image.network(imgUrl,
+                ? Image.network(
+                    imgUrl,
                     width: 60,
                     height: 60,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => _imgPlaceholder())
+                    errorBuilder: (_, __, ___) => _imgPlaceholder(),
+                  )
                 : _imgPlaceholder(),
           ),
           const SizedBox(width: 12),
@@ -370,14 +378,20 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(prop['title'] ?? '',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold, fontSize: 15)),
-                Text(prop['city'] ?? '',
-                    style: const TextStyle(color: Colors.grey, fontSize: 13)),
-                Text('\$${prop['price']}/mo',
-                    style: const TextStyle(
-                        color: Color(0xFF2563EB), fontWeight: FontWeight.bold)),
+                Text(
+                  prop['title'] ?? '',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+                Text(
+                  prop['city'] ?? '',
+                  style: const TextStyle(color: Colors.grey, fontSize: 13),
+                ),
+                Text(
+                  '\$${prop['price']}/mo',
+                  style: const TextStyle(
+                      color: Color(0xFF2563EB), fontWeight: FontWeight.bold),
+                ),
               ],
             ),
           ),
@@ -422,8 +436,10 @@ class _AgentDashboardScreenState extends State<AgentDashboardScreen> {
             children: [
               Icon(icon, size: 48, color: Colors.grey[300]),
               const SizedBox(height: 8),
-              Text(message,
-                  style: TextStyle(color: Colors.grey[400], fontSize: 14)),
+              Text(
+                message,
+                style: TextStyle(color: Colors.grey[400], fontSize: 14),
+              ),
             ],
           ),
         ),

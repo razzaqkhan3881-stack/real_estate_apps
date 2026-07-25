@@ -1,65 +1,27 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:provider/provider.dart';
+import 'package:real_estate_apps/core/providers/user_profile_provider.dart';
 
-class BuildHeader extends StatefulWidget {
-  final String name;
-  final String? profileImageUrl;
+class BuildHeader extends StatelessWidget {
+  final String userId;
+  final String? fallbackName;
+  final String? fallbackAvatarUrl;
   final VoidCallback? onTapAvatar;
-  final VoidCallback? onProfileUpdated;
 
   const BuildHeader({
     super.key,
-    required this.name,
-    this.profileImageUrl,
+    required this.userId,
+    this.fallbackName,
+    this.fallbackAvatarUrl,
     this.onTapAvatar,
-    this.onProfileUpdated,
   });
 
   @override
-  State<BuildHeader> createState() => _BuildHeaderState();
-}
-
-class _BuildHeaderState extends State<BuildHeader> {
-  String? _resolvedName;
-  String? _resolvedAvatarUrl;
-  bool _isLoading = false;
-  var _role = 'Agent';
-  @override
-  void initState() {
-    super.initState();
-    _resolveUserData();
-  }
-
-  Future<void> _resolveUserData() async {
-    final uuidPattern = RegExp(
-        r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
-        caseSensitive: false);
-    if (uuidPattern.hasMatch(widget.name)) {
-      setState(() => _isLoading = true);
-      try {
-        final res = await Supabase.instance.client
-            .from('users')
-            .select('full_name, avatar_url, role')
-            .eq('id', widget.name)
-            .maybeSingle();
-        if (res != null && mounted) {
-          setState(() {
-            _resolvedName = res['full_name'] ?? 'Agent';
-            _resolvedAvatarUrl = res['avatar_url'];
-            _isLoading = false;
-            _role = res['role'].toString();
-          });
-        }
-      } catch (_) {
-        setState(() => _isLoading = false);
-      }
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final displayName = _resolvedName ?? widget.name;
-    final avatarUrl = _resolvedAvatarUrl ?? widget.profileImageUrl;
+    final provider = context.watch<UserProfileProvider>();
+
+    final displayName = provider.fullName ?? fallbackName ?? 'Agent';
+    final avatarUrl = provider.avatarUrl ?? fallbackAvatarUrl;
 
     return Container(
       decoration: const BoxDecoration(
@@ -78,10 +40,11 @@ class _BuildHeaderState extends State<BuildHeader> {
       child: Row(
         children: [
           GestureDetector(
-            onTap: widget.onTapAvatar,
+            onTap: onTapAvatar,
             child: Stack(
               children: [
                 CircleAvatar(
+                  key: ValueKey(avatarUrl),
                   radius: 40,
                   backgroundColor: Colors.white,
                   backgroundImage: (avatarUrl != null && avatarUrl.isNotEmpty)
@@ -109,29 +72,33 @@ class _BuildHeaderState extends State<BuildHeader> {
           ),
           const SizedBox(width: 16),
           Expanded(
-            child: _isLoading
+            child: provider.isLoading
                 ? const LinearProgressIndicator(color: Colors.white70)
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Welcome back,',
-                          style:
-                              TextStyle(color: Colors.white70, fontSize: 14)),
+                      const Text(
+                        'Welcome back,',
+                        style: TextStyle(color: Colors.white70, fontSize: 14),
+                      ),
                       Text(
                         displayName,
                         style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold),
+                          color: Colors.white,
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
-                      Text('$_role Dashboard',
-                          style: const TextStyle(
-                              color: Colors.white60, fontSize: 12)),
+                      Text(
+                        '${provider.role} Dashboard',
+                        style: const TextStyle(
+                            color: Colors.white60, fontSize: 12),
+                      ),
                     ],
                   ),
           ),
           IconButton(
-            onPressed: widget.onProfileUpdated,
+            onPressed: () => context.read<UserProfileProvider>().refresh(),
             icon: const Icon(Icons.refresh, color: Colors.white),
           ),
         ],

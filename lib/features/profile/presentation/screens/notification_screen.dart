@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
-import 'package:real_estate_apps/features/crm/presentation/screens/addlist_screen.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:real_estate_apps/features/profile/data/models/notification_model.dart';
 import 'package:real_estate_apps/features/profile/presentation/widgets/notificationcard.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 class NotificationsScreen extends StatefulWidget {
-  const NotificationsScreen({super.key});
+  final VoidCallback? onRead;
+
+  const NotificationsScreen({super.key, this.onRead});
 
   @override
   State<NotificationsScreen> createState() => _NotificationsScreenState();
@@ -16,8 +17,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   int selectedTab = 0;
   bool isLoading = true;
   List<AppNotification> notifications = [];
+  RealtimeChannel? _channel;
 
-  final List<String> tabs = ["All", "Unread", "Tours", "Messages"];
+  final List<String> tabs = ['All', 'Unread', 'Tours', 'Messages'];
 
   @override
   void initState() {
@@ -26,25 +28,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     _subscribeToNotifications();
   }
 
-  Future<void> markNotificationRead(String notificationId) async {
-    await supabase
-        .from('notifications')
-        .update({'is_read': true}).eq('id', notificationId);
-  }
-
-  Future<List<Map<String, dynamic>>> getUserNotifications(String userId) async {
-    final res = await supabase
-        .from('notifications')
-        .select()
-        .eq('user_id', userId)
-        .order('created_at', ascending: false);
-    return res;
+  @override
+  void dispose() {
+    _channel?.unsubscribe();
+    super.dispose();
   }
 
   Future<void> _fetchNotifications() async {
     final userId = _supabase.auth.currentUser?.id;
     if (userId == null) {
-      setState(() => isLoading = false);
+      if (mounted) setState(() => isLoading = false);
       return;
     }
 
@@ -55,15 +48,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           .eq('user_id', userId)
           .order('created_at', ascending: false);
 
-      setState(() {
-        notifications = (res as List)
-            .map((n) => AppNotification.fromMap(Map<String, dynamic>.from(n)))
-            .toList();
-        isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          notifications = (res as List)
+              .map((n) =>
+                  AppNotification.fromMap(Map<String, dynamic>.from(n as Map)))
+              .toList();
+          isLoading = false;
+        });
+      }
     } catch (e) {
       debugPrint('Notification fetch error: $e');
-      setState(() => isLoading = false);
+      if (mounted) setState(() => isLoading = false);
     }
   }
 
@@ -71,49 +67,70 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     final userId = _supabase.auth.currentUser?.id;
     if (userId == null) return;
 
-    _supabase
-        .from('notifications')
-        .stream(primaryKey: ['id'])
-        .eq('user_id', userId)
-        .order('created_at')
-        .listen((data) {
-          if (mounted) {
-            setState(() {
-              notifications = data
-                  .map((n) =>
-                      AppNotification.fromMap(Map<String, dynamic>.from(n)))
-                  .toList();
-            });
-          }
-        });
+    _channel = _supabase
+        .channel('notifications_screen_$userId')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'notifications',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'user_id',
+            value: userId,
+          ),
+          callback: (_) => _fetchNotifications(),
+        )
+        .subscribe();
   }
 
   Future<void> _markRead(String id) async {
-    await _supabase
-        .from('notifications')
-        .update({'is_read': true}).eq('id', id);
-    setState(() {
-      final n = notifications.firstWhere((n) => n.id == id);
-      n.isRead = true;
-    });
+    try {
+      await _supabase
+          .from('notifications')
+          .update({'is_read': true}).eq('id', id);
+      if (mounted) {
+        setState(() {
+          final index = notifications.indexWhere((n) => n.id == id);
+          if (index != -1) {
+            notifications[index] = notifications[index].copyWith(isRead: true);
+          }
+        });
+        widget.onRead?.call();
+      }
+    } catch (e) {
+      debugPrint('Mark read error: $e');
+    }
   }
 
   Future<void> _markAllRead() async {
     final userId = _supabase.auth.currentUser?.id;
     if (userId == null) return;
-    await _supabase
-        .from('notifications')
-        .update({'is_read': true}).eq('user_id', userId);
-    setState(() {
-      for (var n in notifications) {
-        n.isRead = true;
+    try {
+      await _supabase
+          .from('notifications')
+          .update({'is_read': true}).eq('user_id', userId);
+      if (mounted) {
+        setState(() {
+          notifications =
+              notifications.map((n) => n.copyWith(isRead: true)).toList();
+        });
+        widget.onRead?.call();
       }
-    });
+    } catch (e) {
+      debugPrint('Mark all read error: $e');
+    }
   }
 
   Future<void> _deleteNotification(String id) async {
-    await _supabase.from('notifications').delete().eq('id', id);
-    setState(() => notifications.removeWhere((n) => n.id == id));
+    try {
+      await _supabase.from('notifications').delete().eq('id', id);
+      if (mounted) {
+        setState(() => notifications.removeWhere((n) => n.id == id));
+        widget.onRead?.call();
+      }
+    } catch (e) {
+      debugPrint('Delete notification error: $e');
+    }
   }
 
   List<AppNotification> get filtered {
@@ -138,21 +155,47 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: Text("Notifications ($unreadCount)",
-            style: const TextStyle(color: Colors.black)),
+        title: Text(
+          'Notifications${unreadCount > 0 ? ' ($unreadCount)' : ''}',
+          style:
+              const TextStyle(color: Colors.black, fontWeight: FontWeight.bold),
+        ),
         actions: [
-          TextButton(
-              onPressed: _markAllRead, child: const Text("Mark All Read")),
+          if (unreadCount > 0)
+            TextButton(
+              onPressed: _markAllRead,
+              child: const Text(
+                'Mark All Read',
+                style: TextStyle(color: Color(0xFF2D68FF)),
+              ),
+            ),
         ],
       ),
       body: isLoading
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
+                const SizedBox(height: 8),
                 _buildTabs(),
+                const SizedBox(height: 8),
                 Expanded(
                   child: filtered.isEmpty
-                      ? const Center(child: Text("No notifications"))
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.notifications_off_outlined,
+                                  size: 60, color: Colors.grey[300]),
+                              const SizedBox(height: 12),
+                              Text(
+                                selectedTab == 1
+                                    ? 'No unread notifications'
+                                    : 'No notifications yet',
+                                style: TextStyle(color: Colors.grey[400]),
+                              ),
+                            ],
+                          ),
+                        )
                       : RefreshIndicator(
                           onRefresh: _fetchNotifications,
                           child: ListView.builder(
@@ -196,28 +239,33 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         scrollDirection: Axis.horizontal,
+        itemCount: tabs.length,
         itemBuilder: (context, index) {
           final selected = selectedTab == index;
+          final label = index == 1 && unreadCount > 0
+              ? 'Unread ($unreadCount)'
+              : tabs[index];
           return GestureDetector(
             onTap: () => setState(() => selectedTab = index),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               decoration: BoxDecoration(
-                color: selected ? const Color(0xff2D68FF) : Colors.white,
+                color: selected ? const Color(0xFF2D68FF) : Colors.white,
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: const Color(0xffE5E7EB)),
               ),
               alignment: Alignment.center,
-              child: Text(tabs[index],
-                  style: TextStyle(
-                    color: selected ? Colors.white : Colors.black87,
-                    fontWeight: FontWeight.w600,
-                  )),
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: selected ? Colors.white : Colors.black87,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
           );
         },
         separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemCount: tabs.length,
       ),
     );
   }

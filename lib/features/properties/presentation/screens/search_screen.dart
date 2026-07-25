@@ -2,13 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:real_estate_apps/features/properties/presentation/screens/searchresult_screen.dart';
 
 class AdvancedFiltersScreen extends StatefulWidget {
-  const AdvancedFiltersScreen({super.key});
+  final String initialQuery;
+
+  const AdvancedFiltersScreen({
+    super.key,
+    this.initialQuery = '',
+  });
 
   @override
   State<AdvancedFiltersScreen> createState() => _AdvancedFiltersScreenState();
 }
 
 class _AdvancedFiltersScreenState extends State<AdvancedFiltersScreen> {
+  late final TextEditingController _searchController;
+
   String selectedType = 'Apartment';
   String selectedBedrooms = '1+';
   String selectedBathrooms = '2+';
@@ -22,6 +29,35 @@ class _AdvancedFiltersScreenState extends State<AdvancedFiltersScreen> {
     'Pool': false,
     'Balcony': false,
   };
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController(text: widget.initialQuery);
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _applyFilters() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SearchResultScreen(
+          query: _searchController.text.trim(),
+          type: selectedType,
+          bedrooms: selectedBedrooms,
+          bathrooms: selectedBathrooms,
+          vibe: selectedVibe,
+          commute: selectedCommute,
+          amenities: amenities,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -44,6 +80,30 @@ class _AdvancedFiltersScreenState extends State<AdvancedFiltersScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            TextField(
+              controller: _searchController,
+              onSubmitted: (_) => _applyFilters(),
+              decoration: InputDecoration(
+                hintText: 'Search location, property...',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _searchController,
+                  builder: (_, value, __) => value.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear),
+                          onPressed: () => _searchController.clear(),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                filled: true,
+                fillColor: Colors.grey[100],
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+            const SizedBox(height: 20),
             _buildLabel("Property Type"),
             GridView.count(
               shrinkWrap: true,
@@ -144,10 +204,17 @@ class _AdvancedFiltersScreenState extends State<AdvancedFiltersScreen> {
               children: [
                 Expanded(
                   child: OutlinedButton(
-                    onPressed: () => setState(() {
-                      selectedType = 'Apartment';
-                      amenities.updateAll((_, __) => false);
-                    }),
+                    onPressed: () {
+                      _searchController.clear();
+                      setState(() {
+                        selectedType = 'Apartment';
+                        selectedBedrooms = '1+';
+                        selectedBathrooms = '2+';
+                        selectedVibe = 'Urban';
+                        selectedCommute = 'Under 30 min';
+                        amenities.updateAll((_, __) => false);
+                      });
+                    },
                     style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 15),
                       side: BorderSide(color: Colors.grey[300]!),
@@ -161,19 +228,7 @@ class _AdvancedFiltersScreenState extends State<AdvancedFiltersScreen> {
                 const SizedBox(width: 15),
                 Expanded(
                   child: ElevatedButton(
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => SearchResultScreen(
-                          type: selectedType,
-                          bedrooms: selectedBedrooms,
-                          bathrooms: selectedBathrooms,
-                          vibe: selectedVibe,
-                          commute: selectedCommute,
-                          amenities: amenities,
-                        ),
-                      ),
-                    ),
+                    onPressed: _applyFilters,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.blue[600],
                       padding: const EdgeInsets.symmetric(vertical: 15),

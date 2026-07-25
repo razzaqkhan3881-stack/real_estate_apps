@@ -1,6 +1,12 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:real_estate_apps/features/crm/presentation/widgets/leadcard.dart';
+import 'package:real_estate_apps/features/crm/presentation/widgets/lead_contact_sheet.dart';
+import 'package:real_estate_apps/features/crm/presentation/widgets/lead_add_form.dart';
+import 'package:real_estate_apps/features/crm/presentation/widgets/lead_dialog_field.dart';
 
 class LeadingListScreen extends StatefulWidget {
   const LeadingListScreen({super.key});
@@ -14,7 +20,9 @@ class _LeadingListScreenState extends State<LeadingListScreen> {
 
   int _selectedTab = 0;
   List<Map<String, dynamic>> _allLeads = [];
+  List<Map<String, dynamic>> _displayLeads = [];
   bool _loading = true;
+  String? _agentId;
 
   final List<String> _statuses = ['All', 'Hot', 'Warm', 'Cold'];
 
@@ -25,38 +33,121 @@ class _LeadingListScreenState extends State<LeadingListScreen> {
   }
 
   Future<void> _loadLeads() async {
-    setState(() => _loading = true);
+    if (mounted) setState(() => _loading = true);
     try {
       final uid = _supabase.auth.currentUser?.id;
-      if (uid == null) return;
+      if (uid == null) {
+        if (mounted) setState(() => _loading = false);
+        return;
+      }
 
       final agentRes = await _supabase
           .from('agents')
           .select('id')
           .eq('user_id', uid)
-          .single();
-      final agentId = agentRes['id'];
-
-      var query = _supabase
-          .from('leads')
-          .select('*, properties(title)')
-          .eq('agent_id', agentId);
-
-      final selectedStatus = _statuses[_selectedTab];
-      if (selectedStatus != 'All') {
-        query = query.eq('status', selectedStatus);
+          .maybeSingle();
+      if (agentRes == null) {
+        if (mounted) setState(() => _loading = false);
+        return;
       }
 
-      final res = await query.order('created_at', ascending: false);
+      _agentId = agentRes['id'] as String;
+
+      final allRes = await _supabase
+          .from('leads')
+          .select()
+          .eq('agent_id', _agentId!)
+          .order('created_at', ascending: false);
+
+      final allLeads = (allRes as List?)
+              ?.map((e) => Map<String, dynamic>.from(e as Map))
+              .toList() ??
+          [];
+
+      final selectedStatus = _statuses[_selectedTab];
+      final filtered = selectedStatus == 'All'
+          ? allLeads
+          : allLeads.where((l) => l['status'] == selectedStatus).toList();
 
       if (mounted) {
         setState(() {
-          _allLeads = List<Map<String, dynamic>>.from(res);
+          _allLeads = allLeads;
+          _displayLeads = filtered;
           _loading = false;
         });
       }
-    } catch (e) {
+    } catch (e, stack) {
+      debugPrint('Lead fetch error: $e\n$stack');
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _applyFilter() {
+    final selectedStatus = _statuses[_selectedTab];
+    setState(() {
+      _displayLeads = selectedStatus == 'All'
+          ? _allLeads
+          : _allLeads.where((l) => l['status'] == selectedStatus).toList();
+    });
+  }
+
+  Future<void> _saveLead({
+    required String name,
+    required String phone,
+    required String email,
+    required String budget,
+    required String status,
+  }) async {
+    try {
+      final uid = _supabase.auth.currentUser?.id;
+      if (uid == null) return;
+
+      String agentId = _agentId ?? '';
+      if (agentId.isEmpty) {
+        final agentRes = await _supabase
+            .from('agents')
+            .select('id')
+            .eq('user_id', uid)
+            .maybeSingle();
+        if (agentRes == null) return;
+        agentId = agentRes['id'] as String;
+        _agentId = agentId;
+      }
+
+      await _supabase.from('leads').insert({
+        'agent_id': agentId,
+        'name': name,
+        'phone': phone,
+        'email': email,
+        'budget': budget,
+        'status': status,
+        'last_contact': DateTime.now().toIso8601String(),
+      });
+
+      await _loadLeads();
+    } catch (e) {
+      debugPrint('Save lead error: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Error: $e')));
+      }
+    }
+  }
+
+  Future<void> _updateLastContact(String leadId) async {
+    try {
+      await _supabase.from('leads').update(
+          {'last_contact': DateTime.now().toIso8601String()}).eq('id', leadId);
+      await _loadLeads();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('Last contact updated'),
+              backgroundColor: Colors.green),
+        );
+      }
+    } catch (e) {
+      debugPrint('Update last contact error: $e');
     }
   }
 
@@ -80,18 +171,303 @@ class _LeadingListScreenState extends State<LeadingListScreen> {
     }
   }
 
-  Future<void> _addLead() async {
-    final nameCtrl = TextEditingController();
-    final emailCtrl = TextEditingController();
-    final budgetCtrl = TextEditingController();
-    String selectedStatus = 'New';
+  void _copyToClipboard(String text) {
+    Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Row(children: [
+            Icon(Icons.check_circle, color: Colors.white, size: 16),
+            SizedBox(width: 8),
+            Text('Copied to clipboard'),
+          ]),
+          backgroundColor: Colors.green,
+          duration: Duration(seconds: 2),
+        ),
+      );
+    }
+  }
 
-    await showModalBottomSheet(
+  void _showError(String msg) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  // ── CALL ──────────────────────────────────────────────────────────
+  // Always tries real dialer first on ALL platforms.
+  // Falls back to dialog only if device truly can't handle tel: URI.
+  Future<void> _callLead(String phone) async {
+    if (phone.trim().isEmpty) {
+      _showError('No phone number available');
+      return;
+    }
+
+    final uri = Uri(scheme: 'tel', path: phone.trim());
+    final launched = await launchUrl(uri);
+
+    if (!launched && mounted) {
+      // Fallback dialog — only shown if launchUrl failed
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(children: [
+            Icon(Icons.phone_rounded, color: Colors.green),
+            SizedBox(width: 8),
+            Text('Call Lead'),
+          ]),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Your device cannot make calls directly.\nDial this number manually:',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.green.shade50,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.green.shade200),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(phone,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 2)),
+                    ),
+                    IconButton(
+                      onPressed: () => _copyToClipboard(phone),
+                      icon: const Icon(Icons.copy, size: 18),
+                      tooltip: 'Copy number',
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close')),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.green),
+              onPressed: () {
+                _copyToClipboard(phone);
+                Navigator.pop(ctx);
+              },
+              icon: const Icon(Icons.copy, color: Colors.white, size: 16),
+              label: const Text('Copy Number',
+                  style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  // ── SMS ───────────────────────────────────────────────────────────
+  Future<void> _smsLead(String phone, String name) async {
+    if (phone.trim().isEmpty) {
+      _showError('No phone number available');
+      return;
+    }
+
+    final message =
+        'Hi $name, I wanted to follow up on your property interest.';
+
+    final uri = Uri(
+      scheme: 'sms',
+      path: phone.trim(),
+      queryParameters: {'body': message},
+    );
+    final launched = await launchUrl(uri);
+
+    if (!launched && mounted) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(children: [
+            Icon(Icons.sms_rounded, color: Colors.blue),
+            SizedBox(width: 8),
+            Text('Send SMS'),
+          ]),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Your device cannot send SMS directly.\nCopy the message below:',
+                style: TextStyle(color: Colors.grey, fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              LeadDialogField(label: 'To', value: phone),
+              const SizedBox(height: 12),
+              const Text('Message',
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: Colors.grey,
+                      fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.grey[100],
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(message, style: const TextStyle(fontSize: 13)),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close')),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.blue),
+              onPressed: () {
+                _copyToClipboard('To: $phone\n\n$message');
+                Navigator.pop(ctx);
+              },
+              icon: const Icon(Icons.copy, color: Colors.white, size: 16),
+              label: const Text('Copy', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  // ── EMAIL ─────────────────────────────────────────────────────────
+  Future<void> _emailLead(String email, String name) async {
+    if (email.trim().isEmpty) {
+      _showError('No email address available');
+      return;
+    }
+
+    const subject = 'Following up on your property interest';
+    final body =
+        'Hi $name,\n\nI wanted to follow up regarding your property inquiry.\n\nBest regards';
+
+    final uri = Uri(
+      scheme: 'mailto',
+      path: email.trim(),
+      queryParameters: {'subject': subject, 'body': body},
+    );
+    final launched = await launchUrl(uri);
+
+    if (!launched && mounted) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(children: [
+            Icon(Icons.email_outlined, color: Colors.orange),
+            SizedBox(width: 8),
+            Text('Send Email'),
+          ]),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'No email app found. Copy the details below:',
+                  style: TextStyle(color: Colors.grey, fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                LeadDialogField(label: 'To', value: email),
+                const SizedBox(height: 8),
+                const LeadDialogField(label: 'Subject', value: subject),
+                const SizedBox(height: 12),
+                const Text('Body',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey,
+                        fontWeight: FontWeight.w600)),
+                const SizedBox(height: 4),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.grey[100],
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(body, style: const TextStyle(fontSize: 13)),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Close')),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.orange),
+              onPressed: () {
+                _copyToClipboard('To: $email\nSubject: $subject\n\n$body');
+                Navigator.pop(ctx);
+              },
+              icon: const Icon(Icons.copy, color: Colors.white, size: 16),
+              label:
+                  const Text('Copy All', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
+  void _showContactOptions(Map<String, dynamic> lead) {
+    final phone = lead['phone'] ?? '';
+    final email = lead['email'] ?? '';
+    final name = lead['name'] ?? '';
+
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => LeadContactSheet(
+        lead: lead,
+        statusColor: _statusColor(lead['status'] ?? 'New'),
+        onCall: () {
+          Navigator.pop(ctx);
+          _callLead(phone);
+        },
+        onSms: () {
+          Navigator.pop(ctx);
+          _smsLead(phone, name);
+        },
+        onEmail: () {
+          Navigator.pop(ctx);
+          _emailLead(email, name);
+        },
+        onMarkContacted: () async {
+          Navigator.pop(ctx);
+          await _updateLastContact(lead['id'] as String);
+        },
+      ),
+    );
+  }
+
+  void _addLead() {
+    showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => Padding(
         padding: EdgeInsets.only(
           left: 20,
@@ -99,112 +475,9 @@ class _LeadingListScreenState extends State<LeadingListScreen> {
           top: 20,
           bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
         ),
-        child: StatefulBuilder(
-          builder: (ctx, setModalState) => Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Add New Lead',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 16),
-              TextField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Full Name',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: emailCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Email',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: budgetCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Budget (e.g. \$2,000–\$3,000)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: selectedStatus,
-                decoration: const InputDecoration(
-                  labelText: 'Status',
-                  border: OutlineInputBorder(),
-                ),
-                items: ['New', 'Hot', 'Warm', 'Cold']
-                    .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                    .toList(),
-                onChanged: (v) => setModalState(() => selectedStatus = v!),
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton(
-                  onPressed: () async {
-                    if (nameCtrl.text.isEmpty) return;
-                    Navigator.pop(ctx);
-                    await _saveLead(
-                      name: nameCtrl.text.trim(),
-                      email: emailCtrl.text.trim(),
-                      budget: budgetCtrl.text.trim(),
-                      status: selectedStatus,
-                    );
-                  },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.blue,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('Save Lead',
-                      style: TextStyle(color: Colors.white, fontSize: 16)),
-                ),
-              ),
-            ],
-          ),
-        ),
+        child: LeadAddForm(onSave: _saveLead),
       ),
     );
-  }
-
-  Future<void> _saveLead({
-    required String name,
-    required String email,
-    required String budget,
-    required String status,
-  }) async {
-    try {
-      final uid = _supabase.auth.currentUser?.id;
-      if (uid == null) return;
-
-      final agentRes = await _supabase
-          .from('agents')
-          .select('id')
-          .eq('user_id', uid)
-          .single();
-
-      await _supabase.from('leads').insert({
-        'agent_id': agentRes['id'],
-        'name': name,
-        'email': email,
-        'budget': budget,
-        'status': status,
-        'last_contact': DateTime.now().toIso8601String(),
-      });
-
-      _loadLeads();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Error: $e')));
-      }
-    }
   }
 
   @override
@@ -225,9 +498,8 @@ class _LeadingListScreenState extends State<LeadingListScreen> {
                           TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
                   Container(
                     decoration: BoxDecoration(
-                      color: Colors.blue,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
+                        color: Colors.blue,
+                        borderRadius: BorderRadius.circular(12)),
                     child: IconButton(
                       icon: const Icon(Icons.add, color: Colors.white),
                       onPressed: _addLead,
@@ -235,14 +507,17 @@ class _LeadingListScreenState extends State<LeadingListScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 20),
-
+              const SizedBox(height: 8),
+              Text(
+                '${_allLeads.length} total lead${_allLeads.length == 1 ? '' : 's'}',
+                style: TextStyle(color: Colors.grey[500], fontSize: 13),
+              ),
+              const SizedBox(height: 16),
               Container(
                 height: 45,
                 decoration: BoxDecoration(
-                  color: Colors.grey[200],
-                  borderRadius: BorderRadius.circular(30),
-                ),
+                    color: Colors.grey[200],
+                    borderRadius: BorderRadius.circular(30)),
                 child: ListView.builder(
                   scrollDirection: Axis.horizontal,
                   itemCount: _statuses.length,
@@ -252,7 +527,7 @@ class _LeadingListScreenState extends State<LeadingListScreen> {
                     return GestureDetector(
                       onTap: () {
                         setState(() => _selectedTab = index);
-                        _loadLeads();
+                        _applyFilter();
                       },
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -274,11 +549,10 @@ class _LeadingListScreenState extends State<LeadingListScreen> {
                 ),
               ),
               const SizedBox(height: 20),
-
               Expanded(
                 child: _loading
                     ? const Center(child: CircularProgressIndicator())
-                    : _allLeads.isEmpty
+                    : _displayLeads.isEmpty
                         ? Center(
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
@@ -290,30 +564,42 @@ class _LeadingListScreenState extends State<LeadingListScreen> {
                                   'No ${_statuses[_selectedTab]} leads yet',
                                   style: TextStyle(color: Colors.grey[500]),
                                 ),
+                                const SizedBox(height: 8),
+                                TextButton.icon(
+                                  onPressed: _addLead,
+                                  icon: const Icon(Icons.add),
+                                  label: const Text('Add a lead'),
+                                ),
                               ],
                             ),
                           )
                         : RefreshIndicator(
                             onRefresh: _loadLeads,
                             child: ListView.builder(
-                              itemCount: _allLeads.length,
+                              itemCount: _displayLeads.length,
                               itemBuilder: (context, index) {
-                                final lead = _allLeads[index];
+                                final lead = _displayLeads[index];
                                 final status = lead['status'] ?? 'New';
-                                final propertyTitle = lead['properties']
-                                        ?['title'] ??
-                                    'No property';
-                                final lastContact =
-                                    _formatTime(lead['last_contact']);
-
-                                return LeadCard(
-                                  name: lead['name'] ?? '',
-                                  email: lead['email'] ?? '',
-                                  interest: propertyTitle,
-                                  lastContact: lastContact,
-                                  budget: lead['budget'] ?? '—',
-                                  status: status,
-                                  statusColor: _statusColor(status),
+                                return GestureDetector(
+                                  onTap: () => _showContactOptions(lead),
+                                  child: LeadCard(
+                                    name: lead['name'] ?? '',
+                                    email: lead['email'] ?? '',
+                                    phone: lead['phone'] ?? '',
+                                    interest: lead['budget'] ?? '—',
+                                    lastContact:
+                                        _formatTime(lead['last_contact']),
+                                    budget: lead['budget'] ?? '—',
+                                    status: status,
+                                    statusColor: _statusColor(status),
+                                    onCall: () =>
+                                        _callLead(lead['phone'] ?? ''),
+                                    onEmail: () => _emailLead(
+                                        lead['email'] ?? '',
+                                        lead['name'] ?? ''),
+                                    onSms: () => _smsLead(lead['phone'] ?? '',
+                                        lead['name'] ?? ''),
+                                  ),
                                 );
                               },
                             ),
